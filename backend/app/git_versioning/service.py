@@ -34,6 +34,7 @@ from app.storage.models.chapter import Chapter
 from app.storage.models.chapter_collaboration import ChapterCollaboration
 from app.storage.models.chapter_summary import ChapterSummary
 from app.storage.models.character import Character, CharacterRelationship
+from app.storage.models.document_collaboration import DocumentCollaboration
 from app.storage.models.llm_audit_log import LLMAuditLog
 from app.storage.models.note import Note, NoteCategory
 from app.storage.models.project import Project
@@ -170,6 +171,7 @@ class _ProjectSnapshot:
     volumes: list[dict[str, Any]]
     chapters: list[dict[str, Any]]
     characters: list[dict[str, Any]]
+    character_relationships: list[dict[str, Any]]
     world_info: dict[str, Any] | None
     world_info_entries: list[dict[str, Any]]
     note_categories: list[dict[str, Any]]
@@ -438,6 +440,17 @@ async def _load_project_snapshot(
         .scalars()
         .all()
     )
+    character_relationships = list(
+        (
+            await session.execute(
+                select(CharacterRelationship)
+                .where(col(CharacterRelationship.project_id) == project_id)
+                .order_by(col(CharacterRelationship.id))
+            )
+        )
+        .scalars()
+        .all()
+    )
     world_info = (
         await session.execute(
             select(WorldInfo).where(col(WorldInfo.project_id) == project_id)
@@ -515,6 +528,16 @@ async def _load_project_snapshot(
             }
             for ch in characters
         ],
+        character_relationships=[
+            {
+                "id": rel.id,
+                "source_character_id": rel.source_character_id,
+                "target_character_id": rel.target_character_id,
+                "name": rel.name,
+                "description": rel.description or "",
+            }
+            for rel in character_relationships
+        ],
         world_info=(
             {
                 "id": world_info.id,
@@ -562,8 +585,14 @@ def _write_snapshot_to_worktree(repo_dir: Path, snapshot: _ProjectSnapshot) -> d
     """Materialize a project snapshot into UTF-8 Markdown files and manifest."""
     for managed_dir in ("chapters", "settings", "notes"):
         target = repo_dir / managed_dir
-        if target.exists():
+        if target.is_symlink():
+            target.unlink()
+        elif target.exists():
             shutil.rmtree(target)
+    for managed_file in (PROJECT_META_FILENAME, MANIFEST_FILENAME):
+        target_file = repo_dir / managed_file
+        if target_file.is_symlink():
+            target_file.unlink()
 
     used_paths: set[str] = set()
 
@@ -693,6 +722,7 @@ def _write_snapshot_to_worktree(repo_dir: Path, snapshot: _ProjectSnapshot) -> d
         "volumes": manifest_volumes,
         "chapters": manifest_chapters,
         "characters": manifest_characters,
+        "character_relationships": snapshot.character_relationships,
         "world_info": snapshot.world_info,
         "world_info_entries": manifest_world_entries,
         "note_categories": snapshot.note_categories,
@@ -1361,6 +1391,38 @@ async def _invalidate_chapter_collaboration(
     )
 
 
+async def _invalidate_document_collaboration(
+    session: AsyncSession, entity_type: str, entity_ids: list[str]
+) -> None:
+    if not entity_ids:
+        return
+    rows = list(
+        (
+            await session.execute(
+                select(DocumentCollaboration).where(
+                    col(DocumentCollaboration.entity_type) == entity_type,
+                    col(DocumentCollaboration.entity_id).in_(entity_ids),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not rows:
+        return
+    evictions = session.info.setdefault("collaboration_evictions", [])
+    for row in rows:
+        room = f"{row.entity_type}:{row.entity_id}:{row.epoch}"
+        if room not in evictions:
+            evictions.append(room)
+    await session.execute(
+        delete(DocumentCollaboration).where(
+            col(DocumentCollaboration.entity_type) == entity_type,
+            col(DocumentCollaboration.entity_id).in_(entity_ids),
+        )
+    )
+
+
 async def _refresh_project_and_volume_stats(
     session: AsyncSession, project_id: str
 ) -> None:
@@ -1732,6 +1794,9 @@ async def _apply_manifest_to_db(
     existing_char_map = {c.id: c for c in existing_chars}
     target_chars = manifest.get("characters") or []
     target_char_ids = {str(c["id"]) for c in target_chars}
+    await _invalidate_document_collaboration(
+        session, "character", list(set(existing_char_map.keys()) | target_char_ids)
+    )
     removed_char_ids = [cid for cid in existing_char_map if cid not in target_char_ids]
     if removed_char_ids:
         await session.execute(
@@ -1768,6 +1833,32 @@ async def _apply_manifest_to_db(
                     updated_at=now,
                 )
             )
+    await session.flush()
+
+    # Reconcile character relationships if recorded in manifest
+    if "character_relationships" in manifest:
+        await session.execute(
+            delete(CharacterRelationship).where(
+                col(CharacterRelationship.project_id) == project_id
+            )
+        )
+        await session.flush()
+        for rel_data in manifest.get("character_relationships") or []:
+            src_id = str(rel_data.get("source_character_id") or "")
+            dst_id = str(rel_data.get("target_character_id") or "")
+            if src_id in target_char_ids and dst_id in target_char_ids and src_id != dst_id:
+                if src_id > dst_id:
+                    src_id, dst_id = dst_id, src_id
+                session.add(
+                    CharacterRelationship(
+                        id=str(rel_data["id"]),
+                        project_id=project_id,
+                        source_character_id=src_id,
+                        target_character_id=dst_id,
+                        name=str(rel_data.get("name") or ""),
+                        description=str(rel_data.get("description") or ""),
+                    )
+                )
 
     # 3. Reconcile world info entries
     target_world_info = manifest.get("world_info")
@@ -1808,6 +1899,11 @@ async def _apply_manifest_to_db(
         existing_entry_map = {e.id: e for e in existing_entries}
         target_entries = manifest.get("world_info_entries") or []
         target_entry_ids = {str(e["id"]) for e in target_entries}
+        await _invalidate_document_collaboration(
+            session,
+            "world_entry",
+            list(set(existing_entry_map.keys()) | target_entry_ids),
+        )
         removed_entry_ids = [
             eid for eid in existing_entry_map if eid not in target_entry_ids
         ]
@@ -1851,6 +1947,28 @@ async def _apply_manifest_to_db(
                         updated_at=now,
                     )
                 )
+    elif world_info is not None:
+        existing_entries = list(
+            (
+                await session.execute(
+                    select(WorldInfoEntry).where(
+                        col(WorldInfoEntry.world_info_id) == world_info.id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if existing_entries:
+            await _invalidate_document_collaboration(
+                session, "world_entry", [e.id for e in existing_entries]
+            )
+            await session.execute(
+                delete(WorldInfoEntry).where(
+                    col(WorldInfoEntry.world_info_id) == world_info.id
+                )
+            )
+        await session.delete(world_info)
 
     # 4. Reconcile note categories & notes
     existing_cats = list(
@@ -1904,6 +2022,9 @@ async def _apply_manifest_to_db(
     existing_note_map = {n.id: n for n in existing_notes}
     target_notes = manifest.get("notes") or []
     target_note_ids = {str(n["id"]) for n in target_notes}
+    await _invalidate_document_collaboration(
+        session, "note", list(set(existing_note_map.keys()) | target_note_ids)
+    )
     removed_note_ids = [nid for nid in existing_note_map if nid not in target_note_ids]
     if removed_note_ids:
         await session.execute(delete(Note).where(col(Note.id).in_(removed_note_ids)))
@@ -1970,6 +2091,15 @@ async def rollback_project(
     repo_dir = _repo_dir_for_project(project_id)
     if not is_git_available() or not (repo_dir / ".git").exists():
         raise NotFoundError("该项目尚未初始化本地 Git 仓库")
+
+    # Step 0: Preserve any uncommitted DB edits (e.g. notes/settings) before overwriting DB
+    await sync_and_commit(
+        project_id,
+        source="manual",
+        action="sync",
+        summary=f"Auto-snapshot before project rollback to {commit[:7]}",
+        session=session,
+    )
 
     # Step 1: Read manifest and all content files from Git under lock
     file_contents: dict[str, str] = {}
