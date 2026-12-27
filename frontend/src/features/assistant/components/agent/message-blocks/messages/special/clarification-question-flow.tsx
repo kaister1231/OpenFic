@@ -4,7 +4,10 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ClarificationQuestion } from "../../../../../../../lib/agent.types";
-import { CUSTOM_CLARIFICATION_ANSWER } from "./clarification-flow-state";
+import {
+  CUSTOM_CLARIFICATION_ANSWER,
+  sanitizeClarificationOptions,
+} from "./clarification-flow-state";
 import type { ClarificationQuestionFlowModel } from "./use-clarification-question-flow";
 
 interface ClarificationQuestionBodyProps {
@@ -179,8 +182,9 @@ function ClarificationQuestionItem({
   onSelect,
 }: ClarificationQuestionItemProps) {
   const { t } = useTranslation();
+  const sanitizedOptions = sanitizeClarificationOptions(question.options);
   const options = [
-    ...question.options.map((option) => ({
+    ...sanitizedOptions.map((option) => ({
       ...option,
       value: option.label,
     })),

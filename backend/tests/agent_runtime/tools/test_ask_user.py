@@ -160,3 +160,96 @@ class TestAskUser:
 
         assert json.loads(result) == interrupt_response["answer"]
         assert len(mock_interrupt.call_args[0][0]["questions"][0]["options"]) == 4
+
+    async def test_ask_user_filters_blank_and_marker_only_options(self):
+        from app.agent_runtime.tools.impls.interaction.ask_user import AskUserTool
+
+        tool = AskUserTool(_state=_make_state())
+        tool_input = {
+            "questions": [
+                {
+                    "title": "叙事视角",
+                    "description": "请选择叙事视角",
+                    "options": [
+                        {"label": "", "description": ""},
+                        {"label": "   ", "description": "空白"},
+                        {"label": "(推荐)", "description": ""},
+                        {"label": "（推荐）", "description": ""},
+                        {"label": "[推荐]", "description": "仅标记"},
+                        {"label": "【推荐】", "description": ""},
+                        {"label": "(Recommended)", "description": ""},
+                        {"label": " (推荐) (Recommended) ", "description": ""},
+                        {"label": "  第一人称 (推荐)  ", "description": "  代入感更强  "},
+                    ],
+                }
+            ]
+        }
+
+        with patch("app.agent_runtime.tools.impls.interaction.ask_user.interrupt") as mock_interrupt:
+            mock_interrupt.return_value = {
+                "answer": [{"question": "叙事视角", "answer": "第一人称 (推荐)"}]
+            }
+            await tool.ainvoke(tool_input)
+
+        payload_options = mock_interrupt.call_args[0][0]["questions"][0]["options"]
+        assert payload_options == [
+            {"label": "第一人称 (推荐)", "description": "代入感更强"},
+        ]
+
+    async def test_ask_user_deduplicates_options_and_prefers_description(self):
+        from app.agent_runtime.tools.impls.interaction.ask_user import AskUserTool
+
+        tool = AskUserTool(_state=_make_state())
+        tool_input = {
+            "questions": [
+                {
+                    "title": "文风选择",
+                    "description": "你希望用什么文风？",
+                    "options": [
+                        {"label": "正式", "description": ""},
+                        {"label": "轻松 (推荐)", "description": "轻松幽默"},
+                        {"label": "正式 (推荐)", "description": "正式严肃的风格"},
+                        {"label": "轻松（推荐）", "description": "另一段描述"},
+                        {"label": "  正式  ", "description": "更晚的描述"},
+                    ],
+                }
+            ]
+        }
+
+        with patch("app.agent_runtime.tools.impls.interaction.ask_user.interrupt") as mock_interrupt:
+            mock_interrupt.return_value = {
+                "answer": [{"question": "文风选择", "answer": "正式 (推荐)"}]
+            }
+            await tool.ainvoke(tool_input)
+
+        payload_options = mock_interrupt.call_args[0][0]["questions"][0]["options"]
+        assert payload_options == [
+            {"label": "正式 (推荐)", "description": "正式严肃的风格"},
+            {"label": "轻松 (推荐)", "description": "轻松幽默"},
+        ]
+
+    async def test_ask_user_allows_empty_options_after_sanitization(self):
+        from app.agent_runtime.tools.impls.interaction.ask_user import AskUserTool
+
+        tool = AskUserTool(_state=_make_state())
+        tool_input = {
+            "questions": [
+                {
+                    "title": "开放问题",
+                    "description": "请描述主角背景",
+                    "options": [
+                        {"label": "(推荐)", "description": ""},
+                        {"label": "(推荐)", "description": ""},
+                    ],
+                }
+            ]
+        }
+
+        with patch("app.agent_runtime.tools.impls.interaction.ask_user.interrupt") as mock_interrupt:
+            mock_interrupt.return_value = {
+                "answer": [{"question": "开放问题", "answer": "自定义输入"}]
+            }
+            await tool.ainvoke(tool_input)
+
+        payload_options = mock_interrupt.call_args[0][0]["questions"][0]["options"]
+        assert payload_options == []

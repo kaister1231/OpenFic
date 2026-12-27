@@ -1,6 +1,7 @@
 import i18n from "@/i18n";
 import type { AgentEvent, AgentMessage, AgentSessionStatus } from "@/lib/agent.types";
 
+import { sanitizeClarificationOptions } from "../components/agent/message-blocks/messages/special/clarification-flow-state";
 import {
   stopStreamingReasoning,
   stopStreamingReasoningForAgentEvent,
@@ -49,19 +50,19 @@ function normalizeClarificationQuestions(value: unknown): AgentMessage["question
     }
     if (!isRecord(item) || typeof item.title !== "string" || !item.title.trim()) return result;
     const options = Array.isArray(item.options)
-      ? item.options.reduce<NonNullable<NonNullable<AgentMessage["questions"]>[number]["options"]>>(
-          (optionResult, option) => {
-            if (!isRecord(option) || typeof option.label !== "string" || !option.label.trim()) {
+      ? sanitizeClarificationOptions(
+          item.options.reduce<
+            NonNullable<NonNullable<AgentMessage["questions"]>[number]["options"]>
+          >((optionResult, option) => {
+            if (!isRecord(option) || typeof option.label !== "string") {
               return optionResult;
             }
             optionResult.push({
-              label: option.label.trim(),
-              description:
-                typeof option.description === "string" ? option.description.trim() : undefined,
+              label: option.label,
+              description: typeof option.description === "string" ? option.description : undefined,
             });
             return optionResult;
-          },
-          [],
+          }, []),
         )
       : [];
     result.push({

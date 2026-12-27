@@ -1,10 +1,60 @@
 import type {
   AgentMessage,
   ClarificationAnswerItem,
+  ClarificationOption,
   ClarificationQuestion,
 } from "../../../../../../../lib/agent.types";
 
 export const CUSTOM_CLARIFICATION_ANSWER = "__custom__";
+
+const RECOMMENDED_MARKER_RE = /[(（[【]\s*(?:推荐|recommended)\s*[)）\]】]/gi;
+
+function normalizeClarificationOptionText(label: string): string {
+  return label.replace(RECOMMENDED_MARKER_RE, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+export function sanitizeClarificationOptions(
+  options: readonly ClarificationOption[] | undefined,
+): ClarificationOption[] {
+  if (!Array.isArray(options) || options.length === 0) return [];
+
+  const deduped: ClarificationOption[] = [];
+  const seenIndices = new Map<string, number>();
+
+  for (const option of options) {
+    if (!option || typeof option.label !== "string") continue;
+    const label = option.label.trim();
+    const normalized = normalizeClarificationOptionText(label);
+    if (!normalized) continue;
+
+    const trimmedDescription =
+      typeof option.description === "string" ? option.description.trim() : "";
+    const cleaned: ClarificationOption = trimmedDescription
+      ? { label, description: trimmedDescription }
+      : { label };
+
+    const existingIndex = seenIndices.get(normalized);
+    if (existingIndex === undefined) {
+      seenIndices.set(normalized, deduped.length);
+      deduped.push(cleaned);
+    } else if (!deduped[existingIndex].description && cleaned.description) {
+      deduped[existingIndex] = cleaned;
+    }
+  }
+
+  return deduped;
+}
+
+export function sanitizeClarificationQuestions(
+  questions: readonly ClarificationQuestion[] | undefined,
+): ClarificationQuestion[] {
+  if (!Array.isArray(questions) || questions.length === 0) return [];
+
+  return questions.map((question) => ({
+    ...question,
+    options: sanitizeClarificationOptions(question.options),
+  }));
+}
 
 export type ClarificationAnswers = Record<number, string>;
 export type ClarificationCustomAnswers = Record<number, string>;
@@ -28,7 +78,7 @@ export function getClarificationPromptData(
 
   return {
     actionId,
-    questions: message.questions ?? [],
+    questions: sanitizeClarificationQuestions(message.questions),
   };
 }
 

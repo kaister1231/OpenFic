@@ -11,6 +11,8 @@ import type {
   OutlineData,
 } from "@/lib/agent.types";
 
+import { sanitizeClarificationOptions } from "../../messages/special/clarification-flow-state";
+
 export type TodoStatus = "pending" | "running" | "completed";
 
 export interface TodoListItem {
@@ -186,13 +188,12 @@ export function asClarificationQuestions(value: unknown): ClarificationQuestion[
       const title = asString(item.title);
       if (!title) return null;
       const options = Array.isArray(item.options)
-        ? item.options
-            .filter(isRecord)
-            .map((option) => ({
+        ? sanitizeClarificationOptions(
+            item.options.filter(isRecord).map((option) => ({
               label: asString(option.label) ?? "",
               description: asString(option.description),
-            }))
-            .filter((option) => option.label)
+            })),
+          )
         : [];
       return {
         title,
