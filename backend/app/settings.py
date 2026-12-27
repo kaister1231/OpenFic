@@ -128,6 +128,7 @@ class Settings(BaseSettings):
     chapter_exports_dir: Path = BACKEND_DATA_DIR / "chapter-exports"
     git_repos_dir: Path = BACKEND_DATA_DIR / "git-repos"
     git_auto_sync_enabled: bool = True
+    git_allow_private_remotes: bool = False
     static_dir: Path = BACKEND_DATA_DIR
 
     @field_validator("database_backend", mode="before")

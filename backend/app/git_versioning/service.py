@@ -11,14 +11,17 @@ requests or interfere with SQLite WAL concurrency.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from loguru import logger
 from sqlalchemy import delete, select, update
@@ -194,13 +197,95 @@ def _validate_remote_name(name: str) -> str:
     return cleaned
 
 
+_SCP_REMOTE_RE = re.compile(r"^[A-Za-z0-9._-]+@([A-Za-z0-9._-]+|\[[0-9a-fA-F:]+\]):.+$")
+_FORBIDDEN_REMOTE_PREFIXES = ("ext::", "fd::")
+
+
+def _is_non_public_ip(ip_str: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str.strip("[]"))
+    except ValueError:
+        return False
+    return (
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+    )
+
+
+def _validate_remote_host_not_private(host: str) -> None:
+    cleaned_host = host.strip().strip("[]").lower()
+    if not cleaned_host or cleaned_host in ("localhost", "localhost.localdomain"):
+        raise ValueError("不允许配置指向本机或内网地址的 Git Remote")
+    if _is_non_public_ip(cleaned_host):
+        raise ValueError("不允许配置指向本机或内网地址的 Git Remote")
+    try:
+        infos = socket.getaddrinfo(cleaned_host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return
+    for info in infos:
+        sockaddr = info[4]
+        if sockaddr and _is_non_public_ip(str(sockaddr[0])):
+            raise ValueError("不允许配置解析至本机或内网地址的 Git Remote")
+
+
 def _validate_remote_url(url: str) -> str:
     cleaned = url.strip()
     if not cleaned:
         raise ValueError("Remote URL 不能为空")
     if cleaned.startswith("-") or any(ch in cleaned for ch in ("\n", "\r", "\x00")):
         raise ValueError("无效的 Remote URL")
-    return cleaned
+    lower = cleaned.lower()
+    if any(lower.startswith(prefix) for prefix in _FORBIDDEN_REMOTE_PREFIXES):
+        raise ValueError("不允许使用该 Git Remote 协议")
+
+    scp_match = _SCP_REMOTE_RE.match(cleaned)
+    if scp_match:
+        if not settings.git_allow_private_remotes:
+            _validate_remote_host_not_private(scp_match.group(1))
+        return cleaned
+
+    parsed = urlparse(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme in ("https", "http", "ssh", "git"):
+        if not parsed.hostname:
+            raise ValueError("无效的 Remote URL：缺少主机名")
+        if not settings.git_allow_private_remotes:
+            _validate_remote_host_not_private(parsed.hostname)
+        return cleaned
+
+    if settings.git_allow_private_remotes and (scheme == "file" or not scheme):
+        return cleaned
+
+    raise ValueError(
+        "仅支持 https/http/ssh/git 协议的公开 Remote URL（如需使用本地或内网仓库请开启 git_allow_private_remotes）"
+    )
+
+
+def _resolve_safe_repo_path(repo_dir: Path, rel_path: str) -> Path:
+    """Resolve a relative path strictly inside repo_dir, rejecting traversal and symlinks."""
+    if not rel_path or "\x00" in rel_path:
+        raise ValueError(f"非法的仓库内路径: {rel_path!r}")
+    candidate = Path(rel_path)
+    if candidate.is_absolute():
+        raise ValueError(f"不允许绝对路径: {rel_path}")
+    parts = candidate.parts
+    if any(part in ("", ".", "..", ".git") for part in parts):
+        raise ValueError(f"非法的仓库内路径: {rel_path}")
+
+    repo_root = repo_dir.resolve()
+    current = repo_root
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"仓库内不允许符号链接路径: {rel_path}")
+    resolved = current.resolve()
+    if repo_root not in resolved.parents:
+        raise ValueError(f"路径越界: {rel_path}")
+    return resolved
 
 
 def _validate_commit_ref(ref: str) -> str:
@@ -292,8 +377,9 @@ async def _ensure_repo_unlocked(project_id: str) -> Path:
             await _run_git(repo_dir, "init", check=True)
             await _run_git(repo_dir, "symbolic-ref", "HEAD", "refs/heads/main", check=False)
 
-    # Always enforce UTF-8 non-escaped paths for Chinese filenames and local identity
+    # Always enforce UTF-8 non-escaped paths for Chinese filenames, disable symlinks, and set local identity
     await _run_git(repo_dir, "config", "core.quotepath", "false", check=True)
+    await _run_git(repo_dir, "config", "core.symlinks", "false", check=True)
     await _run_git(repo_dir, "config", "i18n.commitEncoding", "utf-8", check=True)
     await _run_git(repo_dir, "config", "i18n.logOutputEncoding", "utf-8", check=True)
     await _run_git(repo_dir, "config", "user.name", "OpenFic", check=True)
@@ -493,8 +579,10 @@ def _write_snapshot_to_worktree(repo_dir: Path, snapshot: _ProjectSnapshot) -> d
         return candidate
 
     def _write_text(rel_path: str, content: str) -> None:
-        full_path = repo_dir / rel_path
+        full_path = _resolve_safe_repo_path(repo_dir, rel_path)
         full_path.parent.mkdir(parents=True, exist_ok=True)
+        if full_path.is_symlink():
+            full_path.unlink()
         full_path.write_text(content, encoding="utf-8", newline="\n")
 
     # Project metadata
@@ -1974,8 +2062,9 @@ async def push_remote(
     async with _get_project_lock(project_id):
         repo_dir = await _ensure_repo_unlocked(project_id)
         remote_info = await _get_remote_unlocked(repo_dir, remote_name)
-        if not remote_info.configured:
+        if not remote_info.configured or not remote_info.url:
             raise ValueError(f"尚未配置名为 {remote_name} 的 Git Remote")
+        _validate_remote_url(remote_info.url)
         if not await _has_commits(repo_dir):
             raise ValueError("当前仓库暂无提交，请先同步快照后再推送")
 
@@ -2009,8 +2098,9 @@ async def pull_remote(
     async with _get_project_lock(project_id):
         repo_dir = await _ensure_repo_unlocked(project_id)
         remote_info = await _get_remote_unlocked(repo_dir, remote_name)
-        if not remote_info.configured:
+        if not remote_info.configured or not remote_info.url:
             raise ValueError(f"尚未配置名为 {remote_name} 的 Git Remote")
+        _validate_remote_url(remote_info.url)
 
         branch = await _current_branch(repo_dir)
         before_head = None
@@ -2039,16 +2129,15 @@ async def pull_remote(
             after_head = after_out.strip() or None
 
         if after_head and after_head != before_head:
-            manifest_path = repo_dir / MANIFEST_FILENAME
-            if manifest_path.exists():
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                for section in ("chapters", "characters", "world_info_entries", "notes"):
-                    for item in manifest.get(section) or []:
-                        rel_path = item.get("path")
-                        if isinstance(rel_path, str):
-                            full = repo_dir / rel_path
-                            if full.exists():
-                                file_contents[rel_path] = full.read_text(encoding="utf-8")
+            manifest = await _read_manifest_at_commit(repo_dir, after_head)
+            for section in ("chapters", "characters", "world_info_entries", "notes"):
+                for item in manifest.get(section) or []:
+                    rel_path = item.get("path")
+                    if isinstance(rel_path, str):
+                        _resolve_safe_repo_path(repo_dir, rel_path)
+                        file_contents[rel_path] = await _read_file_at_commit(
+                            repo_dir, after_head, rel_path
+                        )
 
     synced_to_db = False
     if manifest is not None:
