@@ -1134,14 +1134,19 @@ async def list_commits(
                 if item.chapter_id == chapter_id:
                     verified_path_commits.append(item)
                     continue
-                try:
-                    commit_manifest = await _read_manifest_at_commit(repo_dir, item.sha)
-                except Exception:
-                    continue
-                if any(
-                    ch.get("id") == chapter_id
-                    for ch in (commit_manifest.get("chapters") or [])
-                ):
+                matched = False
+                for ref in (item.sha, f"{item.sha}^"):
+                    try:
+                        commit_manifest = await _read_manifest_at_commit(repo_dir, ref)
+                    except Exception:
+                        continue
+                    if any(
+                        ch.get("id") == chapter_id
+                        for ch in (commit_manifest.get("chapters") or [])
+                    ):
+                        matched = True
+                        break
+                if matched:
                     verified_path_commits.append(item)
             _add_commits(verified_path_commits, commit_map)
 
