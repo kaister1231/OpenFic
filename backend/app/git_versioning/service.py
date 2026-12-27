@@ -1109,7 +1109,9 @@ def _parse_unified_diff(patch: str) -> list[GitDiffFile]:
             current_file["status"] = "renamed"
             current_file["path"] = raw_line[len("rename to ") :]
             continue
-        if raw_line.startswith("--- ") or raw_line.startswith("+++ "):
+        if current_hunk is None and (
+            raw_line.startswith("--- ") or raw_line.startswith("+++ ")
+        ):
             continue
 
         hunk_match = _HUNK_HEADER_RE.match(raw_line)
@@ -1231,7 +1233,7 @@ async def get_diff(
         if pathspecs:
             args.extend(pathspecs)
         else:
-            args.extend([":!", MANIFEST_FILENAME])
+            args.extend([".", f":(exclude){MANIFEST_FILENAME}"])
 
         _, patch, _ = await _run_git(repo_dir, *args, check=True)
         parsed_files = _parse_unified_diff(patch)
