@@ -1129,7 +1129,21 @@ async def list_commits(
             path_commits = await _parse_git_log(
                 repo_dir, ["--follow", "--", chapter_rel_path]
             )
-            _add_commits(path_commits, commit_map)
+            verified_path_commits: list[GitCommitInfo] = []
+            for item in path_commits:
+                if item.chapter_id == chapter_id:
+                    verified_path_commits.append(item)
+                    continue
+                try:
+                    commit_manifest = await _read_manifest_at_commit(repo_dir, item.sha)
+                except Exception:
+                    continue
+                if any(
+                    ch.get("id") == chapter_id
+                    for ch in (commit_manifest.get("chapters") or [])
+                ):
+                    verified_path_commits.append(item)
+            _add_commits(verified_path_commits, commit_map)
 
         # 2. Trailer match (catches deletions and rollbacks even if file is currently gone)
         grep_commits = await _parse_git_log(
