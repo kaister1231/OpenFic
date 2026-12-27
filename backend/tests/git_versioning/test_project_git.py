@@ -330,6 +330,7 @@ async def test_optional_remote_configure_push_and_pull(
     session: AsyncSession,
     git_repos_dir: Path,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ids = await _seed_chinese_project(session)
     project_id = ids["project_id"]
@@ -351,6 +352,17 @@ async def test_optional_remote_configure_push_and_pull(
     await proc.communicate()
     assert proc.returncode == 0
 
+    # Local/private remotes are rejected by default (SSRF protection)
+    with pytest.raises(ValueError):
+        await configure_remote(project_id, url=str(bare_dir))
+    with pytest.raises(ValueError):
+        await configure_remote(project_id, url="http://127.0.0.1:8080/repo.git")
+    with pytest.raises(ValueError):
+        await configure_remote(project_id, url="http://169.254.169.254/latest/meta-data/")
+
+    # Opt-in allows local bare repo for self-hosted/testing workflows
+    monkeypatch.setattr(app_settings, "git_allow_private_remotes", True)
+
     remote_info = await configure_remote(project_id, url=str(bare_dir))
     assert remote_info.configured is True
     assert remote_info.url == str(bare_dir)
@@ -366,6 +378,54 @@ async def test_optional_remote_configure_push_and_pull(
     cleared = await configure_remote(project_id, url=None)
     assert cleared.configured is False
     assert cleared.url is None
+
+
+@pytest.mark.asyncio
+async def test_whole_project_diff_and_dash_lines_and_safe_paths(
+    session: AsyncSession,
+    git_repos_dir: Path,
+) -> None:
+    from app.git_versioning.service import _resolve_safe_repo_path
+
+    ids = await _seed_chinese_project(session)
+    project_id = ids["project_id"]
+
+    # Include a line starting with '-- ' to verify diff parser doesn't confuse it with '--- ' header
+    ch1 = await chapter_repo.get_by_id(session, ids["chapter1_id"])
+    assert ch1 is not None
+    ch1.content = "开篇。\n-- 分隔线文本\n结尾。"
+    session.add(ch1)
+    await session.flush()
+
+    c1 = await sync_and_commit(project_id, source="manual", action="sync", session=session)
+    assert c1 is not None
+
+    ch1.content = "开篇。\n新内容。\n结尾。"
+    session.add(ch1)
+    await session.flush()
+
+    c2 = await sync_and_commit(project_id, source="agent", action="edit", session=session)
+    assert c2 is not None
+
+    # Whole-project diff (without chapter_id) must show changed files and exclude manifest
+    project_diff = await get_diff(project_id, from_commit=c1.sha, to_commit=c2.sha)
+    assert len(project_diff.files) >= 1
+    assert all(f.path != ".openfic-manifest.json" for f in project_diff.files)
+    deleted_lines = [
+        line.content
+        for f in project_diff.files
+        for h in f.hunks
+        for line in h.lines
+        if line.type == "delete"
+    ]
+    assert "-- 分隔线文本" in deleted_lines
+
+    # Path traversal and symlink checks
+    repo_dir = git_repos_dir / project_id
+    with pytest.raises(ValueError):
+        _resolve_safe_repo_path(repo_dir, "../../etc/passwd")
+    with pytest.raises(ValueError):
+        _resolve_safe_repo_path(repo_dir, ".git/config")
 
 
 @pytest.mark.asyncio
