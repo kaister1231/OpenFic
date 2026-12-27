@@ -2276,15 +2276,20 @@ async def pull_remote(
             after_head = after_out.strip() or None
 
         if after_head and after_head != before_head:
-            manifest = await _read_manifest_at_commit(repo_dir, after_head)
-            for section in ("chapters", "characters", "world_info_entries", "notes"):
-                for item in manifest.get(section) or []:
-                    rel_path = item.get("path")
-                    if isinstance(rel_path, str):
-                        _resolve_safe_repo_path(repo_dir, rel_path)
-                        file_contents[rel_path] = await _read_file_at_commit(
-                            repo_dir, after_head, rel_path
-                        )
+            try:
+                manifest = await _read_manifest_at_commit(repo_dir, after_head)
+                for section in ("chapters", "characters", "world_info_entries", "notes"):
+                    for item in manifest.get(section) or []:
+                        rel_path = item.get("path")
+                        if isinstance(rel_path, str):
+                            _resolve_safe_repo_path(repo_dir, rel_path)
+                            file_contents[rel_path] = await _read_file_at_commit(
+                                repo_dir, after_head, rel_path
+                            )
+            except Exception:
+                if before_head:
+                    await _run_git(repo_dir, "reset", "--hard", before_head, check=False)
+                raise
 
     synced_to_db = False
     if manifest is not None:
