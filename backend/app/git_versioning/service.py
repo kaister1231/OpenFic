@@ -2106,19 +2106,22 @@ async def rollback_project(
     if not is_git_available() or not (repo_dir / ".git").exists():
         raise NotFoundError("该项目尚未初始化本地 Git 仓库")
 
-    # Step 0: Preserve any uncommitted DB edits (e.g. notes/settings) before overwriting DB
+    # Step 0a: Resolve target commit SHA BEFORE any pre-rollback snapshot advances HEAD
+    async with _get_project_lock(project_id):
+        target_sha = await _resolve_commit_sha(repo_dir, commit)
+
+    # Step 0b: Preserve any uncommitted DB edits (e.g. notes/settings) before overwriting DB
     await sync_and_commit(
         project_id,
         source="manual",
         action="sync",
-        summary=f"Auto-snapshot before project rollback to {commit[:7]}",
+        summary=f"Auto-snapshot before project rollback to {target_sha[:7]}",
         session=session,
     )
 
     # Step 1: Read manifest and all content files from Git under lock
     file_contents: dict[str, str] = {}
     async with _get_project_lock(project_id):
-        target_sha = await _resolve_commit_sha(repo_dir, commit)
         manifest = await _read_manifest_at_commit(repo_dir, target_sha)
         all_paths = [
             str(item["path"])
