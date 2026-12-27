@@ -199,7 +199,9 @@ def _validate_remote_name(name: str) -> str:
     return cleaned
 
 
-_SCP_REMOTE_RE = re.compile(r"^[A-Za-z0-9._-]+@([A-Za-z0-9._-]+|\[[0-9a-fA-F:]+\]):.+$")
+_SCP_REMOTE_RE = re.compile(
+    r"^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9._-]{2,}|\[[0-9a-fA-F:]+\]):(?!//|:).+$"
+)
 _FORBIDDEN_REMOTE_PREFIXES = ("ext::", "fd::")
 
 
@@ -244,22 +246,28 @@ def _validate_remote_url(url: str) -> str:
     if any(lower.startswith(prefix) for prefix in _FORBIDDEN_REMOTE_PREFIXES):
         raise ValueError("不允许使用该 Git Remote 协议")
 
-    scp_match = _SCP_REMOTE_RE.match(cleaned)
-    if scp_match:
-        if not settings.git_allow_private_remotes:
-            _validate_remote_host_not_private(scp_match.group(1))
-        return cleaned
-
     parsed = urlparse(cleaned)
     scheme = parsed.scheme.lower()
-    if scheme in ("https", "http", "ssh", "git"):
+    if scheme == "file":
+        if settings.git_allow_private_remotes:
+            return cleaned
+        raise ValueError(
+            "仅支持 https/http/ssh/git 协议的公开 Remote URL（如需使用本地或内网仓库请开启 git_allow_private_remotes）"
+        )
+    if scheme in ("https", "http", "ssh", "git") and parsed.netloc:
         if not parsed.hostname:
             raise ValueError("无效的 Remote URL：缺少主机名")
         if not settings.git_allow_private_remotes:
             _validate_remote_host_not_private(parsed.hostname)
         return cleaned
 
-    if settings.git_allow_private_remotes and (scheme == "file" or not scheme):
+    scp_match = _SCP_REMOTE_RE.match(cleaned)
+    if scp_match:
+        if not settings.git_allow_private_remotes:
+            _validate_remote_host_not_private(scp_match.group(1))
+        return cleaned
+
+    if settings.git_allow_private_remotes and not scheme:
         return cleaned
 
     raise ValueError(
