@@ -253,3 +253,32 @@ class TestAskUser:
 
         payload_options = mock_interrupt.call_args[0][0]["questions"][0]["options"]
         assert payload_options == []
+
+    async def test_ask_user_keeps_distinct_unicode_spellings(self):
+        from app.agent_runtime.tools.impls.interaction.ask_user import AskUserTool
+
+        tool = AskUserTool(_state=_make_state())
+        tool_input = {
+            "questions": [
+                {
+                    "title": "姓名拼写",
+                    "description": "请选择角色姓氏拼写",
+                    "options": [
+                        {"label": "Weiß", "description": "德语原拼写"},
+                        {"label": "Weiss", "description": "ASCII 拼写"},
+                    ],
+                }
+            ]
+        }
+
+        with patch("app.agent_runtime.tools.impls.interaction.ask_user.interrupt") as mock_interrupt:
+            mock_interrupt.return_value = {
+                "answer": [{"question": "姓名拼写", "answer": "Weiß"}]
+            }
+            await tool.ainvoke(tool_input)
+
+        payload_options = mock_interrupt.call_args[0][0]["questions"][0]["options"]
+        assert payload_options == [
+            {"label": "Weiß", "description": "德语原拼写"},
+            {"label": "Weiss", "description": "ASCII 拼写"},
+        ]

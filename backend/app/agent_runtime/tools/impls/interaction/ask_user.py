@@ -16,7 +16,7 @@ _RECOMMENDED_MARKER_RE = re.compile(
 
 def _normalize_option_text(label: str) -> str:
     stripped = _RECOMMENDED_MARKER_RE.sub("", label)
-    return re.sub(r"\s+", " ", stripped).strip().casefold()
+    return re.sub(r"\s+", " ", stripped).strip().lower()
 
 
 def sanitize_question_options(options: list["QuestionOption"]) -> list["QuestionOption"]:
