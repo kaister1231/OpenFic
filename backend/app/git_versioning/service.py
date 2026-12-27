@@ -681,6 +681,12 @@ def _write_snapshot_to_worktree(repo_dir: Path, snapshot: _ProjectSnapshot) -> d
             }
         )
 
+    if snapshot.character_relationships:
+        _write_text(
+            "settings/character_relationships.json",
+            json.dumps(snapshot.character_relationships, ensure_ascii=False, indent=2) + "\n",
+        )
+
     # World info entries
     manifest_world_entries: list[dict[str, Any]] = []
     for idx, entry in enumerate(snapshot.world_info_entries, start=1):
