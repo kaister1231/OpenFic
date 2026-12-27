@@ -27,6 +27,7 @@ from app.api.schemas.chapter import (
 )
 from app.background.jobs import service as background_service
 from app.core.errors import NotFoundError
+from app.git_versioning import queue_project_git_sync
 from app.storage.database import get_session
 from app.storage.services import chapter_service
 
@@ -58,6 +59,13 @@ async def batch_delete_chapters(
 ) -> None:
     try:
         await chapter_service.batch_chapters(session, project_id, data.chapter_ids)
+        queue_project_git_sync(
+            session,
+            project_id,
+            source="manual",
+            action="delete",
+            summary=f"Batch delete {len(data.chapter_ids)} chapters",
+        )
         await background_service.commit_and_notify(session)
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -74,6 +82,13 @@ async def batch_move_chapters(
     try:
         await chapter_service.batch_chapters(
             session, project_id, data.chapter_ids, target_volume_id=data.volume_id
+        )
+        queue_project_git_sync(
+            session,
+            project_id,
+            source="manual",
+            action="move",
+            summary=f"Batch move {len(data.chapter_ids)} chapters",
         )
         await background_service.commit_and_notify(session)
     except NotFoundError as e:
@@ -113,6 +128,14 @@ async def create_chapter(
             title=data.title,
             content=data.content,
             word_count=data.word_count,
+        )
+        queue_project_git_sync(
+            session,
+            project_id,
+            source="manual",
+            action="create",
+            chapter_id=chapter.id,
+            chapter_title=chapter.title,
         )
         await background_service.commit_and_notify(session)
         return ChapterResponse.model_validate(chapter)
@@ -224,6 +247,14 @@ async def update_chapter(
             word_count=data.word_count,
             expected_updated_at=data.expected_updated_at,
         )
+        queue_project_git_sync(
+            session,
+            chapter.project_id,
+            source="manual",
+            action="edit",
+            chapter_id=chapter.id,
+            chapter_title=chapter.title,
+        )
         await background_service.commit_and_notify(session)
         return ChapterResponse.model_validate(chapter)
     except NotFoundError as e:
@@ -253,7 +284,16 @@ async def delete_chapter(
     """
     try:
         logger.info(f"删除章节: {chapter_id}")
+        existing = await chapter_service.get_chapter(session, chapter_id)
         await chapter_service.delete_chapter(session, chapter_id)
+        queue_project_git_sync(
+            session,
+            existing.project_id,
+            source="manual",
+            action="delete",
+            chapter_id=existing.id,
+            chapter_title=existing.title,
+        )
         await background_service.commit_and_notify(session)
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -285,6 +325,14 @@ async def reorder_chapters(
         chapters = await chapter_service.reorder_chapters(
             session, data.volume_id, data.chapter_ids
         )
+        if chapters:
+            queue_project_git_sync(
+                session,
+                chapters[0].project_id,
+                source="manual",
+                action="reorder",
+                summary=f"Reorder {len(chapters)} chapters",
+            )
         await background_service.commit_and_notify(session)
         return [ChapterListItem.model_validate(chapter) for chapter in chapters]
     except NotFoundError as e:
@@ -345,6 +393,14 @@ async def move_chapter_to_volume(
             session,
             chapter_id=chapter_id,
             volume_id=data.volume_id,
+        )
+        queue_project_git_sync(
+            session,
+            chapter.project_id,
+            source="manual",
+            action="move",
+            chapter_id=chapter.id,
+            chapter_title=chapter.title,
         )
         await background_service.commit_and_notify(session)
         return ChapterResponse.model_validate(chapter)

@@ -184,8 +184,14 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
             from app.collaboration.service import publish_committed_updates
 
             await publish_committed_updates(session)
+        from app.git_versioning import flush_queued_git_syncs
+
+        flush_queued_git_syncs(session)
     except Exception:
         await session.rollback()
+        from app.git_versioning import discard_queued_git_syncs
+
+        discard_queued_git_syncs(session)
         raise
     finally:
         await session.close()

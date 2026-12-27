@@ -44,6 +44,7 @@ from app.api.routers import (
     model_providers,
     models,
     notes,
+    project_git,
     projects,
     prompt_chains,
     retrieval_index,
@@ -101,6 +102,7 @@ def _create_test_app() -> FastAPI:
     test_app.include_router(model_icons.router)
     test_app.include_router(health.router, prefix="/api/v1")
     test_app.include_router(projects.router, prefix="/api/v1")
+    test_app.include_router(project_git.router, prefix="/api/v1")
     test_app.include_router(volumes.router, prefix="/api/v1")
     test_app.include_router(chapters.router, prefix="/api/v1")
     test_app.include_router(notes.router, prefix="/api/v1")
@@ -147,6 +149,7 @@ def _disable_error_telemetry():
     from app.settings import settings as app_settings
 
     app_settings.posthog_api_key = ""
+    app_settings.git_auto_sync_enabled = False
     telemetry.set_telemetry_enabled(False)
     yield
 

@@ -47,6 +47,7 @@ from app.api.routers import (
     model_providers,
     models,
     notes,
+    project_git,
     projects,
     plugins,
     prompt_chains,
@@ -775,6 +776,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router, prefix=app_settings.api_v1_prefix)
     app.include_router(runtime_config.router, prefix=app_settings.api_v1_prefix)
     app.include_router(projects.router, prefix=app_settings.api_v1_prefix)
+    app.include_router(project_git.router, prefix=app_settings.api_v1_prefix)
     app.include_router(plugins.router, prefix=app_settings.api_v1_prefix)
     app.include_router(plugins.asset_router)
     app.include_router(plugins.oauth_router)

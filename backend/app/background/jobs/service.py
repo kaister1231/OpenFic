@@ -138,12 +138,16 @@ async def commit_and_notify(session: AsyncSession) -> None:
         await publish_committed_updates(session)
     await publish_committed_events(session)
     await notify_submitted_jobs(session)
+    from app.git_versioning import flush_queued_git_syncs
+    flush_queued_git_syncs(session)
 
 
 async def rollback_and_discard(session: AsyncSession) -> None:
     await session.rollback()
     discard_queued_events(session)
     session.info.pop(_PENDING_NOTIFICATION_KEY, None)
+    from app.git_versioning import discard_queued_git_syncs
+    discard_queued_git_syncs(session)
 
 
 async def get_job(session: AsyncSession, job_id: str) -> BackgroundJob | None:

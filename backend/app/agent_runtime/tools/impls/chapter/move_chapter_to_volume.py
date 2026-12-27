@@ -118,7 +118,21 @@ class MoveChapterToVolumeTool(AgentTool):
                         after=after.get(chapter_id),
                     )
                 await refresh_project_stats(session, self.project_id)
+                from app.git_versioning import (
+                    flush_queued_git_syncs,
+                    queue_project_git_sync,
+                )
+
+                queue_project_git_sync(
+                    session,
+                    self.project_id,
+                    source="agent",
+                    action="move",
+                    chapter_id=moved.id,
+                    chapter_title=moved.title,
+                )
                 await session.commit()
+                flush_queued_git_syncs(session)
                 return json.dumps(
                     {
                         "success": True,
