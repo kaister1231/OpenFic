@@ -5,6 +5,7 @@ import {
   Download,
   FilePlus,
   FolderInput,
+  GitBranch,
   GripVertical,
   ListChecks,
   Search,
@@ -31,6 +32,7 @@ interface SidebarToolbarProps {
   onCreateChapter: () => void;
   onCreateVolume: () => void;
   onOpenSummary?: () => void;
+  onOpenGitHistory?: () => void;
   onExport: () => void;
   onSaveOrder: () => void;
   onCancelOrder: () => void;
@@ -53,6 +55,7 @@ export function SidebarToolbar({
   onCreateChapter,
   onCreateVolume,
   onOpenSummary,
+  onOpenGitHistory,
   onExport,
   onSaveOrder,
   onCancelOrder,
@@ -493,6 +496,20 @@ export function SidebarToolbar({
                       onClick={onOpenSummary}
                     >
                       <Summary size={16} />
+                    </IconButton>
+                  </Tooltip>
+                )}
+                {onOpenGitHistory && (
+                  <Tooltip content="Git 版本历史与回滚">
+                    <IconButton
+                      variant="ghost"
+                      color="gray"
+                      highContrast
+                      size="2"
+                      aria-label="Git 版本历史与回滚"
+                      onClick={onOpenGitHistory}
+                    >
+                      <GitBranch size={16} />
                     </IconButton>
                   </Tooltip>
                 )}

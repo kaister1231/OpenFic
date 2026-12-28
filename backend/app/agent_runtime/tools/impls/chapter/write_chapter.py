@@ -181,6 +181,16 @@ class WriteChapterTool(AgentTool):
 
                 await safe_maybe_enqueue_auto_index(session, project_id=self.project_id)
                 schedule_emit_index_status(session, self.project_id)
+                from app.git_versioning import queue_project_git_sync
+
+                queue_project_git_sync(
+                    session,
+                    self.project_id,
+                    source="agent",
+                    action="create",
+                    chapter_id=chapter.id,
+                    chapter_title=chapter.title,
+                )
                 await background_service.commit_and_notify(session)
                 chapter_diff = build_chapter_diff_preview(
                     None,

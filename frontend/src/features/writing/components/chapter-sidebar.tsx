@@ -35,6 +35,7 @@ import {
   type GroupedVolumeListScrollRequest,
 } from "./grouped-volume-list-focus";
 import { MoveChapterToVolumeDialog } from "./move-chapter-to-volume-dialog";
+import { ProjectGitDialog } from "./project-git-dialog";
 import { SidebarToolbar } from "./sidebar-toolbar";
 import { VolumeList } from "./volume-list";
 
@@ -121,6 +122,7 @@ export function ChapterSidebar({
   const [editingVolume, setEditingVolume] = useState<VolumeWithChapters | null>(null);
   const [editingVolumeDescription, setEditingVolumeDescription] = useState("");
   const [chapterExportOpen, setChapterExportOpen] = useState(false);
+  const [gitDialogOpen, setGitDialogOpen] = useState(false);
   const [exportSelection, setExportSelection] = useState<Set<string> | null>(null);
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [selectedChapterIds, setSelectedChapterIds] = useState<Set<string>>(new Set());
@@ -722,6 +724,7 @@ export function ChapterSidebar({
         onCreateChapter={handleCreateChapter}
         onCreateVolume={handleCreateVolume}
         onOpenSummary={onOpenSummary}
+        onOpenGitHistory={() => setGitDialogOpen(true)}
         onExport={() => {
           setExportSelection(null);
           setChapterExportOpen(true);
@@ -840,6 +843,14 @@ export function ChapterSidebar({
         projectId={projectId}
         volumes={volumes}
         initialSelectedChapterIds={exportSelection}
+      />
+
+      <ProjectGitDialog
+        open={gitDialogOpen}
+        onOpenChange={setGitDialogOpen}
+        projectId={projectId}
+        chapters={allChapters}
+        currentChapterId={currentChapterId}
       />
 
       <Dialog.Root

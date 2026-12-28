@@ -109,11 +109,25 @@ class DeleteChapterTool(AgentTool):
                         before=before.get(chapter_id),
                         after=after.get(chapter_id),
                     )
+                from app.git_versioning import (
+                    flush_queued_git_syncs,
+                    queue_project_git_sync,
+                )
+
+                queue_project_git_sync(
+                    session,
+                    self.project_id,
+                    source="agent",
+                    action="delete",
+                    chapter_id=match.id,
+                    chapter_title=match.title,
+                )
                 await session.commit()
                 if isinstance(session.info, dict) and session.info.get("collaboration_evictions"):
                     from app.collaboration.service import publish_committed_updates
 
                     await publish_committed_updates(session)
+                flush_queued_git_syncs(session)
                 return json.dumps(
                     {
                         "success": True,

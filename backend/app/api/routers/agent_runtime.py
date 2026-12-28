@@ -1890,6 +1890,19 @@ async def rollback_agent_session(
         )
         await session.commit()
         await publish_committed_updates(session)
+        from app.git_versioning import (
+            flush_queued_git_syncs,
+            queue_project_git_sync,
+        )
+
+        queue_project_git_sync(
+            session,
+            result.rollback_revision.project_id,
+            source="agent",
+            action="restore",
+            summary=f"Rollback agent revision {request.revision_id[:8]}",
+        )
+        flush_queued_git_syncs(session)
 
     replay_buffer = get_agent_event_replay_buffer()
     async with replay_buffer.session_lock(session_id):

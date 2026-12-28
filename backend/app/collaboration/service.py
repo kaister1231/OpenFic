@@ -153,12 +153,22 @@ async def persist_document(
     session.add(record)
     session.info["collaboration_write"] = True
     try:
-        await chapter_service.update_chapter(
+        updated_chapter = await chapter_service.update_chapter(
             session,
             chapter_id,
             content=data["content"],
             word_count=word_count,
             record_activity=record_activity,
+        )
+        from app.git_versioning import queue_project_git_sync
+
+        queue_project_git_sync(
+            session,
+            updated_chapter.project_id,
+            source="manual",
+            action="edit",
+            chapter_id=updated_chapter.id,
+            chapter_title=updated_chapter.title,
         )
         await session.flush()
     finally:
