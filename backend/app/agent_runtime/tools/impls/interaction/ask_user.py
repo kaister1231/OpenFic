@@ -1,11 +1,44 @@
 import json
+import re
 from textwrap import dedent
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from langgraph.types import interrupt
 
 from app.agent_runtime.tools.base import AgentTool
 from app.agent_runtime.tools.registry import ToolRegistry
+
+_RECOMMENDED_MARKER_RE = re.compile(
+    r"[\(\（\[\【]\s*(?:推荐|recommended)\s*[\)\）\]\】]",
+    re.IGNORECASE,
+)
+
+
+def _normalize_option_text(label: str) -> str:
+    stripped = _RECOMMENDED_MARKER_RE.sub("", label)
+    return re.sub(r"\s+", " ", stripped).strip().lower()
+
+
+def sanitize_question_options(options: list["QuestionOption"]) -> list["QuestionOption"]:
+    deduped: list[QuestionOption] = []
+    seen_indices: dict[str, int] = {}
+
+    for option in options:
+        label = option.label.strip()
+        description = option.description.strip()
+        normalized = _normalize_option_text(label)
+        if not normalized:
+            continue
+
+        cleaned = QuestionOption(label=label, description=description)
+        existing_index = seen_indices.get(normalized)
+        if existing_index is None:
+            seen_indices[normalized] = len(deduped)
+            deduped.append(cleaned)
+        elif not deduped[existing_index].description and cleaned.description:
+            deduped[existing_index] = cleaned
+
+    return deduped
 
 
 class QuestionOption(BaseModel):
@@ -19,6 +52,11 @@ class Question(BaseModel):
     options: list[QuestionOption] = Field(
         description="可选项",
     )
+
+    @field_validator("options")
+    @classmethod
+    def _sanitize_options(cls, value: list[QuestionOption]) -> list[QuestionOption]:
+        return sanitize_question_options(value)
 
 class AskUserInput(BaseModel):
     questions: list[Question] = Field(
